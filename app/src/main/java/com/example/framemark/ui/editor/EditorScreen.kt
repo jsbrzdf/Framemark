@@ -1,8 +1,13 @@
 package com.example.framemark.ui.editor
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -35,11 +42,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -55,9 +65,30 @@ import com.example.framemark.ui.theme.Signal
 
 @Composable
 fun EditorRoute(viewModel: EditorViewModel) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var hasMediaLocationPermission by remember {
+        mutableStateOf(context.hasMediaLocationPermissions())
+    }
+    var promptedForPicker by remember { mutableStateOf(false) }
+    var launchPickerAfterPermission by remember { mutableStateOf(false) }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) viewModel.onEvent(EditorEvent.PhotoPicked(uri))
+    }
+    val openPicker = {
+        picker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        hasMediaLocationPermission = context.hasMediaLocationPermissions()
+        if (launchPickerAfterPermission) {
+            launchPickerAfterPermission = false
+            openPicker()
+        }
     }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.noticeToken) {
@@ -68,20 +99,51 @@ fun EditorRoute(viewModel: EditorViewModel) {
     EditorScreen(
         state = state,
         snackbarHostState = snackbarHostState,
+        hasLocationPermission = hasMediaLocationPermission,
         onPick = {
-            picker.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
+            if (!hasMediaLocationPermission && !promptedForPicker) {
+                promptedForPicker = true
+                launchPickerAfterPermission = true
+                permissionLauncher.launch(mediaLocationPermissions())
+            } else {
+                openPicker()
+            }
+        },
+        onRequestLocationPermission = {
+            launchPickerAfterPermission = false
+            permissionLauncher.launch(mediaLocationPermissions())
         },
         onEvent = viewModel::onEvent,
     )
+}
+
+private fun mediaLocationPermissions(): Array<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.ACCESS_MEDIA_LOCATION,
+        )
+    } else {
+        arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.ACCESS_MEDIA_LOCATION,
+        )
+    }
+}
+
+private fun Context.hasMediaLocationPermissions(): Boolean {
+    return mediaLocationPermissions().all { permission ->
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
 }
 
 @Composable
 fun EditorScreen(
     state: EditorUiState,
     snackbarHostState: SnackbarHostState,
+    hasLocationPermission: Boolean = true,
     onPick: () -> Unit,
+    onRequestLocationPermission: () -> Unit = {},
     onEvent: (EditorEvent) -> Unit,
 ) {
     val ready = state.photoUri != null && state.imageWidth > 0 && state.imageHeight > 0
@@ -128,7 +190,9 @@ fun EditorScreen(
                 )
             }
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 shadowElevation = 12.dp,
@@ -136,11 +200,14 @@ fun EditorScreen(
                 ControlPanel(
                     exif = state.exif,
                     config = state.config,
+                    isResolvingLocation = state.isResolvingLocation,
+                    hasLocationPermission = hasLocationPermission,
+                    onRequestLocationPermission = onRequestLocationPermission,
                     onConfigChange = { onEvent(EditorEvent.ConfigChanged(it)) },
                     modifier = Modifier
                         .heightIn(max = 390.dp)
                         .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(
+                            WindowInsets.navigationBars.only(
                                 WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
                             ),
                         ),

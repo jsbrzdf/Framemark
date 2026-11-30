@@ -41,6 +41,12 @@ class ParseExifUseCase(
         val rawDate = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
             ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
             ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+        val latLong = exif.latLong?.takeIf { coords ->
+            coords.size == 2 &&
+                coords[0].isFinite() &&
+                coords[1].isFinite() &&
+                !(coords[0] == 0.0 && coords[1] == 0.0)
+        }
         return PhotoExifData(
             make = exif.getAttribute(ExifInterface.TAG_MAKE).clean(),
             model = exif.getAttribute(ExifInterface.TAG_MODEL).clean(),
@@ -53,6 +59,8 @@ class ParseExifUseCase(
             iso = ExifFormatter.iso(iso),
             capturedAt = ExifFormatter.captureDate(rawDate),
             capturedAtRaw = rawDate.clean(),
+            latitude = latLong?.get(0),
+            longitude = latLong?.get(1),
         )
     }
 

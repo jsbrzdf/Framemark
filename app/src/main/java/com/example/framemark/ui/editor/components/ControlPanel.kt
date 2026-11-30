@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -26,11 +30,14 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.framemark.domain.model.BrandLogoSelection
@@ -46,6 +53,9 @@ import kotlin.math.roundToInt
 fun ControlPanel(
     exif: PhotoExifData?,
     config: WatermarkConfig,
+    isResolvingLocation: Boolean = false,
+    hasLocationPermission: Boolean = true,
+    onRequestLocationPermission: () -> Unit = {},
     onConfigChange: (WatermarkConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -112,6 +122,15 @@ fun ControlPanel(
             BrandLogoSection(
                 exif = exif,
                 config = config,
+                onConfigChange = onConfigChange,
+            )
+            SectionLabel("签名与地点")
+            SignatureAndLocationSection(
+                exif = exif,
+                config = config,
+                isResolvingLocation = isResolvingLocation,
+                hasLocationPermission = hasLocationPermission,
+                onRequestLocationPermission = onRequestLocationPermission,
                 onConfigChange = onConfigChange,
             )
             SectionLabel("信息")
@@ -346,6 +365,197 @@ private fun BrandLogoSection(
     }
 }
 
+@Composable
+private fun SignatureAndLocationSection(
+    exif: PhotoExifData?,
+    config: WatermarkConfig,
+    isResolvingLocation: Boolean,
+    hasLocationPermission: Boolean,
+    onRequestLocationPermission: () -> Unit,
+    onConfigChange: (WatermarkConfig) -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val textFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+        cursorColor = MaterialTheme.colorScheme.primary,
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "自定义签名",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (config.showSignature) "纯文字显示，自动本地记住" else "已隐藏签名",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = config.showSignature,
+            onCheckedChange = { checked -> onConfigChange(config.copy(showSignature = checked)) },
+        )
+    }
+    if (config.showSignature) {
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = config.signature,
+            onValueChange = { value ->
+                if (value.length <= 40) onConfigChange(config.copy(signature = value))
+            },
+            placeholder = {
+                Text(
+                    text = "输入签名，如昵称或署名",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            shape = RoundedCornerShape(10.dp),
+            colors = textFieldColors,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            trailingIcon = if (config.signature.isNotEmpty()) {
+                {
+                    TextButton(onClick = { onConfigChange(config.copy(signature = "")) }) {
+                        Text("清空", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+    val gpsPlace = exif?.location
+    val gpsCoords = exif?.coordinatesLabel
+    val locationSubtitle = when {
+        !config.showLocation -> "已隐藏地点"
+        isResolvingLocation -> "正在根据 GPS 解析拍摄地点…"
+        gpsPlace != null -> "已识别 GPS：$gpsPlace（可手动修改）"
+        gpsCoords != null -> "读取到 GPS（$gpsCoords），可手动输入地名"
+        !hasLocationPermission -> "未授权媒体位置权限，系统已屏蔽照片 GPS"
+        exif != null -> "照片无 GPS，可手动输入地点"
+        else -> "自动尝试读取 GPS，也可手动输入"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "拍摄地点",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = locationSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = config.showLocation,
+            onCheckedChange = { checked -> onConfigChange(config.copy(showLocation = checked)) },
+        )
+    }
+    if (config.showLocation) {
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = config.location,
+            onValueChange = { value ->
+                if (value.length <= 40) onConfigChange(config.copy(location = value))
+            },
+            placeholder = {
+                Text(
+                    text = "输入地点，如 杭州 / Tokyo",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            shape = RoundedCornerShape(10.dp),
+            colors = textFieldColors,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            trailingIcon = if (config.location.isNotEmpty()) {
+                {
+                    TextButton(onClick = { onConfigChange(config.copy(location = "")) }) {
+                        Text("清空", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (!hasLocationPermission) {
+            Spacer(Modifier.height(8.dp))
+            val chipShape = RoundedCornerShape(999.dp)
+            Box(
+                modifier = Modifier
+                    .clip(chipShape)
+                    .border(1.dp, MaterialTheme.colorScheme.primary, chipShape)
+                    .clickable(onClick = onRequestLocationPermission)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "授权读取原图 GPS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        val quickFillValue = when {
+            gpsPlace != null && config.location.trim() != gpsPlace -> gpsPlace
+            gpsPlace == null && gpsCoords != null && config.location.trim() != gpsCoords -> gpsCoords
+            else -> null
+        }
+        val quickFillLabel = when {
+            gpsPlace != null && config.location.trim() != gpsPlace -> "填入 GPS：$gpsPlace"
+            gpsPlace == null && gpsCoords != null && config.location.trim() != gpsCoords -> "填入坐标：$gpsCoords"
+            else -> null
+        }
+        if (quickFillValue != null && quickFillLabel != null) {
+            Spacer(Modifier.height(8.dp))
+            val chipShape = RoundedCornerShape(999.dp)
+            Box(
+                modifier = Modifier
+                    .clip(chipShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, chipShape)
+                    .clickable { onConfigChange(config.copy(location = quickFillValue)) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = quickFillLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
 private data class ToggleSpec(
     val label: String,
     val checked: Boolean,
@@ -371,6 +581,8 @@ private fun summary(exif: PhotoExifData?, config: WatermarkConfig): String {
         if (config.showLens) exif.lens?.let(::add)
         exif.exposureLine(config, separator = " · ").takeIf { it.isNotBlank() }?.let(::add)
         if (config.showDate) exif.capturedAt?.let(::add)
+        config.activeLocation?.let(::add)
+        config.activeSignature?.let(::add)
     }
     return parts.joinToString(" · ").ifBlank { "这张照片没有可用的 EXIF，仍会生成边框" }
 }

@@ -13,4 +13,8 @@
 .externalNativeBuild
 .cxx
 .kotlin/
+keystore/
+keystore.properties
+*.jks
+*.keystore
 local.properties

@@ -15,9 +15,22 @@ data class PhotoExifData(
     val iso: String? = null,
     val capturedAt: String? = null,
     val capturedAtRaw: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val location: String? = null,
 ) {
     val cameraLabel: String?
         get() = ExifFormatter.cameraLabel(make, model)
+
+    val hasGps: Boolean
+        get() = latitude != null && longitude != null
+
+    val coordinatesLabel: String?
+        get() = if (latitude != null && longitude != null) {
+            ExifFormatter.coordinates(latitude, longitude)
+        } else {
+            null
+        }
 
     fun focalLabel(prefer35mm: Boolean): String? {
         return if (prefer35mm) focalLength35mm ?: focalLength else focalLength ?: focalLength35mm

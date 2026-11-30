@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.framemark.data.repository.ImageRepository
+import com.example.framemark.data.repository.LocationResolver
+import com.example.framemark.data.repository.UserPreferencesRepository
 import com.example.framemark.di.AppContainer
 import com.example.framemark.domain.model.PhotoExifData
 import com.example.framemark.domain.model.WatermarkConfig
@@ -28,6 +30,7 @@ data class EditorUiState(
     val backdropBitmap: Bitmap? = null,
     val config: WatermarkConfig = WatermarkConfig(),
     val isParsing: Boolean = false,
+    val isResolvingLocation: Boolean = false,
     val isExporting: Boolean = false,
     val notice: String? = null,
     val noticeToken: Long = 0,
@@ -51,11 +54,24 @@ class EditorViewModel(
     private val parseExif: ParseExifUseCase,
     private val renderWatermark: RenderWatermarkUseCase,
     private val imageRepository: ImageRepository,
+    private val locationResolver: LocationResolver,
+    private val userPreferences: UserPreferencesRepository,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(EditorUiState())
+    private val _uiState = MutableStateFlow(
+        EditorUiState(
+            config = run {
+                val saved = userPreferences.loadSignature()
+                WatermarkConfig(
+                    signature = saved.signature,
+                    showSignature = saved.showSignature,
+                )
+            },
+        ),
+    )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     private var loadGeneration = 0
+    private var locationEditedForCurrentPhoto = false
 
     fun onEvent(event: EditorEvent) {
         when (event) {
@@ -63,7 +79,21 @@ class EditorViewModel(
                 if (_uiState.value.isExporting) return
                 load(event.uri)
             }
-            is EditorEvent.ConfigChanged -> _uiState.update { it.copy(config = event.config) }
+            is EditorEvent.ConfigChanged -> {
+                val previous = _uiState.value.config
+                if (event.config.location != previous.location) {
+                    locationEditedForCurrentPhoto = true
+                }
+                if (event.config.signature != previous.signature ||
+                    event.config.showSignature != previous.showSignature
+                ) {
+                    userPreferences.saveSignature(
+                        signature = event.config.signature,
+                        showSignature = event.config.showSignature,
+                    )
+                }
+                _uiState.update { it.copy(config = event.config) }
+            }
             EditorEvent.Export -> export()
             EditorEvent.ClearPhoto -> clear()
             EditorEvent.NoticeConsumed -> _uiState.update { it.copy(notice = null) }
@@ -72,6 +102,7 @@ class EditorViewModel(
 
     private fun load(uri: Uri) {
         val generation = ++loadGeneration
+        locationEditedForCurrentPhoto = false
         _uiState.update {
             it.copy(
                 photoUri = uri,
@@ -80,6 +111,7 @@ class EditorViewModel(
                 imageHeight = 0,
                 backdropBitmap = null,
                 isParsing = true,
+                isResolvingLocation = false,
             )
         }
         viewModelScope.launch {
@@ -88,12 +120,14 @@ class EditorViewModel(
                 val exif = withContext(Dispatchers.IO) { parseExif(localUri) }
                 val size = withContext(Dispatchers.IO) { imageRepository.orientedSize(localUri) }
                 val backdrop = withContext(Dispatchers.IO) { imageRepository.createPreviewBackdrop(localUri) }
+                val shouldResolveGps = exif.latitude != null && exif.longitude != null
                 _uiState.update { state ->
                     if (generation != loadGeneration) {
                         state
                     } else {
                         state.copy(
                             isParsing = false,
+                            isResolvingLocation = shouldResolveGps,
                             photoUri = localUri,
                             exif = exif,
                             imageWidth = size.first,
@@ -101,6 +135,9 @@ class EditorViewModel(
                             backdropBitmap = backdrop,
                         )
                     }
+                }
+                if (shouldResolveGps && generation == loadGeneration) {
+                    resolveLocation(generation, exif.latitude!!, exif.longitude!!)
                 }
             } catch (thrown: Throwable) {
                 if (thrown is CancellationException) throw thrown
@@ -110,6 +147,7 @@ class EditorViewModel(
                     } else {
                         state.copy(
                             isParsing = false,
+                            isResolvingLocation = false,
                             photoUri = null,
                             exif = null,
                             imageWidth = 0,
@@ -119,6 +157,29 @@ class EditorViewModel(
                             noticeToken = state.noticeToken + 1,
                         )
                     }
+                }
+            }
+        }
+    }
+
+    private fun resolveLocation(generation: Int, latitude: Double, longitude: Double) {
+        viewModelScope.launch {
+            val place = locationResolver.resolvePlace(latitude, longitude)
+            _uiState.update { state ->
+                if (generation != loadGeneration) {
+                    state
+                } else {
+                    val updatedExif = state.exif?.copy(location = place)
+                    val updatedConfig = if (place != null && !locationEditedForCurrentPhoto) {
+                        state.config.copy(location = place)
+                    } else {
+                        state.config
+                    }
+                    state.copy(
+                        isResolvingLocation = false,
+                        exif = updatedExif,
+                        config = updatedConfig,
+                    )
                 }
             }
         }
@@ -172,6 +233,7 @@ class EditorViewModel(
     private fun clear() {
         if (_uiState.value.isExporting) return
         loadGeneration++
+        locationEditedForCurrentPhoto = false
         val uri = _uiState.value.photoUri
         _uiState.update {
             it.copy(
@@ -181,6 +243,7 @@ class EditorViewModel(
                 imageHeight = 0,
                 backdropBitmap = null,
                 isParsing = false,
+                isResolvingLocation = false,
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -206,6 +269,8 @@ class EditorViewModelFactory(
                 parseExif = container.parseExifUseCase,
                 renderWatermark = container.renderWatermarkUseCase,
                 imageRepository = container.imageRepository,
+                locationResolver = container.locationResolver,
+                userPreferences = container.userPreferencesRepository,
             ) as T
         }
         error("Unknown ViewModel: ${modelClass.name}")

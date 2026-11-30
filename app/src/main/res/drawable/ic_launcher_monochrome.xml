@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Frame outline with hollow photo cutout (evenOdd) -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M36,31 H72 A4,4 0 0,1 76,35 V73 A4,4 0 0,1 72,77 H36 A4,4 0 0,1 32,73 V35 A4,4 0 0,1 36,31 Z M38,34.8 H70 A2.2,2.2 0 0,1 72.2,37 V62.3 A2.2,2.2 0 0,1 70,64.5 H38 A2.2,2.2 0 0,1 35.8,62.3 V37 A2.2,2.2 0 0,1 38,34.8 Z" />
+
+    <!-- Lens ring inside viewfinder -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,42.85 a6.8,6.8 0 1,0 0,13.6 a6.8,6.8 0 1,0 0,-13.6 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2.2" />
+</vector>

@@ -93,4 +93,35 @@ object ExifFormatter {
         val (year, month, day) = match.destructured
         return "$year.$month.$day"
     }
+
+    fun coordinates(latitude: Double, longitude: Double): String? {
+        if (!latitude.isFinite() || !longitude.isFinite()) return null
+        if (abs(latitude) > 90.0 || abs(longitude) > 180.0) return null
+        if (latitude == 0.0 && longitude == 0.0) return null
+        val latDir = if (latitude >= 0.0) "N" else "S"
+        val lonDir = if (longitude >= 0.0) "E" else "W"
+        val latText = String.format(Locale.US, "%.2f", abs(latitude))
+        val lonText = String.format(Locale.US, "%.2f", abs(longitude))
+        return "$latText°$latDir $lonText°$lonDir"
+    }
+
+    fun formatPlace(
+        locality: String?,
+        subLocality: String?,
+        adminArea: String?,
+        countryName: String?,
+    ): String? {
+        val primary = listOf(locality, adminArea, subLocality, countryName)
+            .firstNotNullOfOrNull { cleanPlaceComponent(it) }
+        return primary
+    }
+
+    private fun cleanPlaceComponent(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            trimmed.length >= 3 && trimmed.endsWith("市") -> trimmed.dropLast(1)
+            trimmed.length >= 3 && trimmed.endsWith("省") -> trimmed.dropLast(1)
+            else -> trimmed
+        }
+    }
 }

@@ -38,7 +38,17 @@ data class WatermarkConfig(
     val showShutter: Boolean = true,
     val showIso: Boolean = true,
     val showDate: Boolean = true,
+    val showLocation: Boolean = true,
+    val location: String = "",
+    val showSignature: Boolean = true,
+    val signature: String = "",
     val showLogo: Boolean = true,
     val brandLogo: BrandLogoSelection = BrandLogoSelection.Auto,
     val prefer35mm: Boolean = true,
-)
+) {
+    val activeLocation: String?
+        get() = if (showLocation) location.trim().takeIf { it.isNotEmpty() } else null
+
+    val activeSignature: String?
+        get() = if (showSignature) signature.trim().takeIf { it.isNotEmpty() } else null
+}

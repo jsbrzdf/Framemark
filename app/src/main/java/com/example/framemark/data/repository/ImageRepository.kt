@@ -1,15 +1,21 @@
 package com.example.framemark.data.repository
 
+import android.Manifest
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.util.Log
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.example.framemark.domain.model.PhotoExifData
 import com.example.framemark.domain.usecase.BackdropBlur
@@ -213,14 +219,19 @@ class ImageRepository(
     }
 
     private fun copyFromPicker(uri: Uri, destination: File) {
-        val resolver = appContext.contentResolver
         val failures = mutableListOf<Throwable>()
-        val copied = listOf(
-            { copyFileDescriptor(uri, destination) },
-            { copyInputStream(uri, destination) },
-            { copyTypedDescriptor(uri, destination) },
-            { copyMiuiRawFile(uri, destination) },
-        ).any { attempt ->
+        val originalUri = resolveUnredactedMediaUri(uri)
+        val attempts = buildList<() -> Boolean> {
+            if (originalUri != null) {
+                add { copyFileDescriptor(originalUri, destination) }
+                add { copyInputStream(originalUri, destination) }
+            }
+            add { copyMiuiRawFile(uri, destination) }
+            add { copyFileDescriptor(uri, destination) }
+            add { copyInputStream(uri, destination) }
+            add { copyTypedDescriptor(uri, destination) }
+        }
+        val copied = attempts.any { attempt ->
             try {
                 destination.delete()
                 attempt()
@@ -236,6 +247,108 @@ class ImageRepository(
         val denied = failures.filterIsInstance<SecurityException>().firstOrNull()
         if (denied != null) throw IllegalStateException("没有读取这张照片的权限", denied)
         error("无法打开照片")
+    }
+
+    /**
+     * Android's Photo Picker (PickVisualMedia) zeroes out EXIF GPS tags by default.
+     * When the user grants media + location metadata permissions, map the picked URI
+     * back to its MediaStore entry and wrap with setRequireOriginal() to preserve GPS.
+     */
+    private fun resolveUnredactedMediaUri(uri: Uri): Uri? {
+        if (!hasMediaLocationPermission()) return null
+        val mediaUri = findMediaStoreUri(uri) ?: return null
+        return runCatching { MediaStore.setRequireOriginal(mediaUri) }.getOrNull()
+    }
+
+    private fun hasMediaLocationPermission(): Boolean {
+        val locationGranted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_MEDIA_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!locationGranted) return false
+        val readPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            readPermission,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun findMediaStoreUri(uri: Uri): Uri? {
+        if (uri.authority == MediaStore.AUTHORITY) {
+            val segments = uri.pathSegments
+            val mediaIndex = segments.indexOf("media")
+            if (mediaIndex >= 0 && mediaIndex < segments.lastIndex) {
+                val id = segments[mediaIndex + 1].toLongOrNull()
+                if (id != null && verifyMediaIdExists(id)) {
+                    return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                }
+            }
+        }
+        runCatching { MediaStore.getMediaUri(appContext, uri) }.getOrNull()?.let { mapped ->
+            if (mapped.authority == MediaStore.AUTHORITY && !mapped.path.orEmpty().contains("picker")) {
+                return mapped
+            }
+        }
+        val (displayName, size) = queryDisplayNameAndSize(uri) ?: return null
+        return queryMediaStoreByNameAndSize(displayName, size)
+    }
+
+    private fun verifyMediaIdExists(id: Long): Boolean {
+        val candidate = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        return runCatching {
+            appContext.contentResolver.query(
+                candidate,
+                arrayOf(MediaStore.Images.Media._ID),
+                null,
+                null,
+                null,
+            )?.use { cursor -> cursor.moveToFirst() } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long>? {
+        return runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
+                val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else -1L
+                if (name.isNullOrBlank()) null else name to size
+            }
+        }.getOrNull()
+    }
+
+    private fun queryMediaStoreByNameAndSize(displayName: String, size: Long): Uri? {
+        val selection = if (size > 0L) {
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.SIZE} = ?"
+        } else {
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ?"
+        }
+        val args = if (size > 0L) arrayOf(displayName, size.toString()) else arrayOf(displayName)
+        return runCatching {
+            appContext.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media._ID),
+                selection,
+                args,
+                "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val id = cursor.getLong(0)
+                ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+            }
+        }.getOrNull()
     }
 
     private fun copyFileDescriptor(uri: Uri, destination: File): Boolean {

@@ -60,17 +60,30 @@ object WatermarkPainter {
         if (config.showLens && !exif.lens.isNullOrBlank()) {
             left += Line(exif.lens, emphasis = left.isEmpty())
         }
-        var dateOnLeft = false
-        if (config.showDate && !exif.capturedAt.isNullOrBlank() && left.size < 2) {
-            left += Line(exif.capturedAt, emphasis = left.isEmpty())
-            dateOnLeft = true
+
+        val datePart = if (config.showDate) exif.capturedAt?.takeIf { it.isNotBlank() } else null
+        val locationPart = config.activeLocation
+        val signaturePart = config.activeSignature
+        val dateAndLocation = listOfNotNull(datePart, locationPart)
+            .joinToString("  ·  ")
+            .takeIf { it.isNotEmpty() }
+
+        var signatureOnLeft = false
+        if (signaturePart != null && left.size < 2 && dateAndLocation != null) {
+            left += Line(signaturePart, emphasis = left.isEmpty())
+            signatureOnLeft = true
         }
 
         val right = mutableListOf<Line>()
         val params = exif.exposureLine(config, separator = "   ")
         if (params.isNotEmpty()) right += Line(params, emphasis = true)
-        if (!dateOnLeft && config.showDate && !exif.capturedAt.isNullOrBlank()) {
-            right += Line(exif.capturedAt, emphasis = right.isEmpty())
+        val rightMeta = listOfNotNull(
+            datePart,
+            locationPart,
+            if (signatureOnLeft) null else signaturePart,
+        ).joinToString("  ·  ").takeIf { it.isNotEmpty() }
+        if (rightMeta != null) {
+            right += Line(rightMeta, emphasis = right.isEmpty())
         }
 
         if (left.isEmpty() && right.isEmpty()) {
@@ -187,8 +200,8 @@ object WatermarkPainter {
         }
         val params = exif.exposureLine(config, separator = "  ·  ")
         if (params.isNotEmpty()) lines += Line(params, emphasis = lines.isEmpty())
-        if (config.showDate && !exif.capturedAt.isNullOrBlank()) {
-            lines += Line(exif.capturedAt, emphasis = lines.isEmpty())
+        metadataLine(exif, config)?.let { meta ->
+            lines += Line(meta, emphasis = lines.isEmpty())
         }
         if (lines.isEmpty()) {
             drawSoloMark(canvas, metrics, config, brand)
@@ -420,6 +433,14 @@ object WatermarkPainter {
             letterSpacing = tracking
             isSubpixelText = true
         }
+    }
+
+    private fun metadataLine(exif: PhotoExifData, config: WatermarkConfig): String? {
+        return listOfNotNull(
+            if (config.showDate) exif.capturedAt?.takeIf { it.isNotBlank() } else null,
+            config.activeLocation,
+            config.activeSignature,
+        ).joinToString("  ·  ").takeIf { it.isNotEmpty() }
     }
 
     private fun dividerPaint(config: WatermarkConfig): Paint {

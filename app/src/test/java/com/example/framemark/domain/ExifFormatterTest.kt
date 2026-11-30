@@ -82,4 +82,37 @@ class ExifFormatterTest {
         assertEquals("128mm", mixed.focalLabel(prefer35mm = true))
         assertEquals("85mm", mixed.focalLabel(prefer35mm = false))
     }
+
+    @Test
+    fun formatsCoordinatesAndPlaceNamesCleanly() {
+        assertEquals("30.27°N 120.16°E", ExifFormatter.coordinates(30.2741, 120.1551))
+        assertEquals("33.87°S 151.21°E", ExifFormatter.coordinates(-33.8688, 151.2093))
+        assertNull(ExifFormatter.coordinates(0.0, 0.0))
+        assertNull(ExifFormatter.coordinates(Double.NaN, 120.0))
+
+        assertEquals("杭州", ExifFormatter.formatPlace("杭州市", "西湖区", "浙江省", "中国"))
+        assertEquals("上海", ExifFormatter.formatPlace(null, "徐汇区", "上海市", "中国"))
+        assertEquals("Tokyo", ExifFormatter.formatPlace("Tokyo", null, "Tokyo", "Japan"))
+        assertNull(ExifFormatter.formatPlace(null, null, null, null))
+    }
+
+    @Test
+    fun activeLocationAndSignatureRespectTogglesAndBlankStrings() {
+        val visible = WatermarkConfig(
+            showLocation = true,
+            location = "  杭州  ",
+            showSignature = true,
+            signature = "  Z.Y.  ",
+        )
+        assertEquals("杭州", visible.activeLocation)
+        assertEquals("Z.Y.", visible.activeSignature)
+
+        val hidden = visible.copy(showLocation = false, showSignature = false)
+        assertNull(hidden.activeLocation)
+        assertNull(hidden.activeSignature)
+
+        val blank = WatermarkConfig(location = "   ", signature = "")
+        assertNull(blank.activeLocation)
+        assertNull(blank.activeSignature)
+    }
 }
